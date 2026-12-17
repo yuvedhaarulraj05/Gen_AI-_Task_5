@@ -47,23 +47,20 @@ HISTORY_CHARS = 12000
 
 
 def theme_css(dark: bool) -> str:
-    # 70-20-10 Pink Rule (exact palette):
-    # 70% Light pink: #FFF5F8, #FCE7EF, #FAD5E3
-    # 20% Medium pink: #F4B6CC, #E98BAF, #DF729D
-    # 10% Dark pink: #C94F80, #A83263, #782044
+    # DocPilot palette inspired by the supplied UI.
     if dark:
         vars_block = """
-            --bg: #111714; --sidebar: #17211c; --surface: #1c2922; --surface-2: #26372d;
-            --border: #35493c; --border-glow: rgba(116,190,137,.35); --ink: #e8f0e9;
-            --muted: #a6b9a9; --accent: #83c694; --accent-2: #4c9964; --accent-soft: rgba(131,198,148,.12);
-            --btn-ink: #102016; --paper-bg: #17231c; --paper-ink: #e8f0e9; --mark: #315640; --mark-ink: #fff;
+            --bg: #241923; --sidebar: #30202b; --surface: #392632; --surface-2: #49303e;
+            --border: #674254; --border-glow: rgba(233,139,175,.35); --ink: #fff1f6;
+            --muted: #d5a9bb; --accent: #e98baf; --accent-2: #c94f80; --accent-soft: rgba(233,139,175,.13);
+            --btn-ink: #ffffff; --paper-bg: #30212b; --paper-ink: #fff1f6; --mark: #782044; --mark-ink: #fff;
         """
     else:
         vars_block = """
-            --bg: #f3f6f1; --sidebar: #ffffff; --surface: #ffffff; --surface-2: #edf3eb;
-            --border: #dce7dc; --border-glow: rgba(47,120,70,.22); --ink: #1b2b20;
-            --muted: #617566; --accent: #34794b; --accent-2: #245b37; --accent-soft: rgba(52,121,75,.08);
-            --btn-ink: #ffffff; --paper-bg: #ffffff; --paper-ink: #26372a; --mark: #dcecdf; --mark-ink: #1b2b20;
+            --bg: #fff5f8; --sidebar: #fce7ef; --surface: #ffffff; --surface-2: #fce7ef;
+            --border: #efc8d7; --border-glow: rgba(201,79,128,.24); --ink: #782044;
+            --muted: #a45a78; --accent: #c94f80; --accent-2: #a83263; --accent-soft: rgba(201,79,128,.09);
+            --btn-ink: #ffffff; --paper-bg: #fff8fa; --paper-ink: #67223f; --mark: #f4b6cc; --mark-ink: #512039;
         """
     return f"""
 <style>
@@ -633,7 +630,7 @@ def run_chat_query(question, api_key, model, temperature, top_k, persona, strict
     st.rerun()
 
 
-st.set_page_config(page_title="Knowledge Desk — Research Workspace", page_icon="KD", layout="wide")
+st.set_page_config(page_title="ParchmentIQ — Smart Document Workspace", page_icon="PI", layout="wide")
 st.session_state.setdefault("library", {})
 st.session_state.setdefault("messages", [])
 st.session_state.setdefault("dark_mode", False)
@@ -650,9 +647,9 @@ st.session_state.setdefault("persona", "")
 with st.sidebar:
     st.markdown(
         '<div class="brand-box">'
-        '<div class="brand-icon">KD</div>'
-        '<div><div class="brand-name">Knowledge Desk</div>'
-        '<div class="brand-sub">Research workspace</div></div>'
+        '<div class="brand-icon">PI</div>'
+        '<div><div class="brand-name">ParchmentIQ</div>'
+        '<div class="brand-sub">Smart Document Workspace</div></div>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -715,7 +712,7 @@ sub_line = (
 )
 st.markdown(
     f'<div class="topbar">'
-    f'<div><div class="topbar-title">Knowledge Desk</div>'
+    f'<div><div class="topbar-title">{html.escape(active_title)}</div>'
     f'<div class="topbar-sub">{sub_line}</div></div>'
     f'<div class="topbar-pills">'
     f'<span class="pill pill-accent">My Space</span>'
@@ -787,7 +784,7 @@ if nav == "Dashboard":
                 '<div class="panel-title">Document preview</div>'
                 '<div class="doc-paper" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;">'
                 '<div style="font-size:1.05rem;font-weight:700;margin-bottom:0.4rem;">Your workspace is ready</div>'
-                '<div style="max-width:420px;color:var(--muted);">Add a PDF, DOCX, TXT, Markdown, Python, or CSV file from the sidebar. Knowledge Desk indexes its text for search and grounded answers.</div>'
+                '<div style="max-width:420px;color:var(--muted);">Add a PDF, DOCX, TXT, Markdown, Python, or CSV file from the sidebar. ParchmentIQ indexes its text for search and grounded answers.</div>'
                 '</div></div>',
                 unsafe_allow_html=True,
             )
