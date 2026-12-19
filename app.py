@@ -18,6 +18,11 @@ import math
 import os
 import re
 import warnings
+from urllib.parse import urlparse, urljoin
+import socket
+import ipaddress
+import requests
+from bs4 import BeautifulSoup
 
 import numpy as np
 import streamlit as st
@@ -44,6 +49,99 @@ STOPWORDS = {
 }
 CHUNK_WORDS, OVERLAP_WORDS = 220, 40
 HISTORY_CHARS = 12000
+
+
+def is_public_http_url(url):
+    """Reject non-web URLs and private/local hosts before fetching user supplied links."""
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    try:
+        addresses = socket.getaddrinfo(parsed.hostname, None)
+        return all(not ipaddress.ip_address(item[4][0]).is_private and
+                   not ipaddress.ip_address(item[4][0]).is_loopback and
+                   not ipaddress.ip_address(item[4][0]).is_link_local for item in addresses)
+    except (ValueError, socket.gaierror, OSError):
+        return False
+
+
+def fetch_url_text(url):
+    if not is_public_http_url(url):
+        raise ValueError("Enter a public http:// or https:// link.")
+    response = requests.get(url, timeout=15, headers={"User-Agent": "ParchmentIQ/1.0"},
+                            allow_redirects=False, stream=True)
+    try:
+        if response.is_redirect:
+            target = urljoin(url, response.headers.get("Location", ""))
+            if not is_public_http_url(target):
+                raise ValueError("The link redirects to a blocked or invalid address.")
+            response.close()
+            response = requests.get(target, timeout=15, headers={"User-Agent": "ParchmentIQ/1.0"},
+                                    allow_redirects=False, stream=True)
+        response.raise_for_status()
+        if "text/html" not in response.headers.get("Content-Type", "").lower():
+            raise ValueError("This link does not serve an HTML page.")
+        body = response.raw.read(3_000_000, decode_content=True)
+        soup = BeautifulSoup(body, "html.parser")
+        for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header"]):
+            tag.decompose()
+        title = soup.title.get_text(" ", strip=True) if soup.title else url
+        text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n", strip=True))
+        if not text.strip():
+            raise ValueError("No readable text was found on that page.")
+        return title[:200], text[:30000]
+    finally:
+        response.close()
+
+
+def wants_image(question):
+    q = question.lower()
+    return bool(re.search(r"\b(picture|image|photo|photos|images|pictures)\b", q) or
+                "படம்" in question or "காட்டு" in question)
+
+
+def image_query_from_question(question):
+    """Strip common request wording and keep the subject for image search."""
+    query = re.sub(
+        r"(?i)\b(show\s+me|give\s+me|find|display|search\s+for|picture|image|photo|photos|images|pictures|the|a|an|of|please)\b",
+        " ", question,
+    )
+    query = re.sub(r"\s+", " ", query).strip(" .,!?:;")
+    return query or question.strip()
+
+
+def image_search_embed(query):
+    """Find several Commons candidates, then choose a direct image that loads."""
+    headers = {"User-Agent": "ParchmentIQ/1.0 (inline image search)"}
+    api = "https://commons.wikimedia.org/w/api.php"
+    queries = [query, f"{query} portrait", f"{query} person" ]
+    seen, candidates = set(), []
+    for search in queries:
+        params = {"action": "query", "generator": "search", "gsrsearch": search,
+                  "gsrnamespace": 6, "gsrlimit": 8, "prop": "imageinfo",
+                  "iiprop": "url|mime", "iiurlwidth": 900, "format": "json"}
+        result = requests.get(api, params=params, timeout=15, headers=headers)
+        result.raise_for_status()
+        pages = result.json().get("query", {}).get("pages", {})
+        for page in pages.values():
+            info = page.get("imageinfo", [{}])[0]
+            image_url = info.get("thumburl") or info.get("url")
+            if image_url and image_url not in seen and info.get("mime", "").startswith("image/"):
+                seen.add(image_url)
+                candidates.append({"url": image_url, "title": page.get("title", "Image")})
+        if candidates:
+            break
+
+    # Test a few candidate URLs so a stale/deleted thumbnail does not leave a blank result.
+    for candidate in candidates[:5]:
+        try:
+            with requests.get(candidate["url"], timeout=12, headers=headers, stream=True) as image_response:
+                image_response.raise_for_status()
+                if image_response.headers.get("Content-Type", "").lower().startswith("image/"):
+                    return candidate
+        except requests.RequestException:
+            continue
+    return candidates[0] if candidates else None
 
 
 def theme_css(dark: bool) -> str:
@@ -599,6 +697,60 @@ def default_key():
 
 
 def run_chat_query(question, api_key, model, temperature, top_k, persona, strict):
+    if wants_image(question):
+        query = image_query_from_question(question)
+        with st.chat_message("user"):
+            st.markdown(question)
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("Finding an image..."):
+                    image = image_search_embed(query)
+                if not image or not image["url"]:
+                    st.info("No matching image was found. Try a more specific name.")
+                    return
+                st.image(image["url"], caption=image["title"], use_container_width=True)
+                st.caption("Image provided by Wikimedia Commons. Shown here without opening another page.")
+                answer = f"Image result for **{query}**: {image['title']}"
+            except Exception as error:
+                st.error(f"Image search failed: {error}")
+                return
+        st.session_state.messages += [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": answer, "image": image},
+        ]
+        st.rerun()
+
+    url_match = re.search(r"https?://[^\s<>\])]+", question)
+    if url_match:
+        if not api_key:
+            st.error("Webpage reading is ready, but its summary needs your Groq API key. Add it in the left sidebar first.")
+            return
+        url = url_match.group(0).rstrip(".,;!")
+        with st.chat_message("user"):
+            st.markdown(question)
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("Reading the webpage..."):
+                    title, page_text = fetch_url_text(url)
+                url_source = {"file": title, "where": url, "text": page_text, "score": 1.0}
+                prompt = f"Summarize this webpage clearly with a short overview, key points, and conclusion.\n\nURL: {url}"
+                stream = Groq(api_key=api_key).chat.completions.create(
+                    model=model, temperature=temperature, max_completion_tokens=2048, stream=True,
+                    messages=build_messages(prompt, [url_source], persona, False))
+                answer = st.write_stream(part.choices[0].delta.content or ""
+                                         for part in stream if part.choices)
+            except Exception as error:
+                st.error(f"Could not analyze this link: {error}")
+                return
+        if not answer:
+            st.error("The model returned an empty summary. Try again.")
+            return
+        st.session_state.messages += [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": answer, "sources": [url_source]},
+        ]
+        st.rerun()
+
     if not api_key:
         st.error("Add your Groq API key in the sidebar or Settings to send a question.")
         return
@@ -807,9 +959,11 @@ if nav == "Dashboard":
             for msg in st.session_state.messages:
                 with st.chat_message(msg["role"]):
                     st.markdown(msg["content"])
+                    if msg.get("image"):
+                        st.image(msg["image"]["url"], caption=msg["image"]["title"], use_container_width=True)
                     show_sources(msg.get("sources"))
 
-        typed = st.chat_input("Ask a question about your documents...")
+        typed = st.chat_input("Ask about your documents, paste a webpage link, or request a picture...")
         if typed:
             with chat_box:
                 run_chat_query(typed, api_key, model, temperature, top_k, persona, strict)

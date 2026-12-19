@@ -4,3 +4,5 @@ fastembed
 numpy
 pypdf
 python-docx
+requests
+beautifulsoup4
